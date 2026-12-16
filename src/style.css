@@ -590,11 +590,11 @@ dialog .primary {
     padding: 6px;
   }
   .column span {
-    display: none;
+    clip-path: inset(50%);
   }
   .plot button[aria-pressed='true'] .column span,
   .plot button:focus-visible .column span {
-    display: block;
+    clip-path: none;
     font-size: 11px;
   }
   .plot strong {

@@ -33,7 +33,6 @@ export function Charts({ data, scope, choose }: { data: Overview; scope: Scope; 
               <button
                 className={scope.month && !active ? 'faded' : ''}
                 aria-pressed={active}
-                aria-label={label + ' ' + name}
                 key={key}
                 onClick={() => choose({ month: active ? '' : key })}
               >
