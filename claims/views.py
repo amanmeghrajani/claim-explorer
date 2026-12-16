@@ -12,7 +12,13 @@ from .models import SERVICES, Claim
 from .synthetic import FIELDS
 
 FLAG = Q(high=True) | Q(repeat_of__isnull=False)
-FILTERS = {"review": FLAG, "high": Q(high=True), "repeat": Q(repeat_of__isnull=False), "all": Q()}
+FILTERS = {
+    "review": FLAG,
+    "high": Q(high=True),
+    "repeat": Q(repeat_of__isnull=False),
+    "both": Q(high=True, repeat_of__isnull=False),
+    "all": Q(),
+}
 ADDITIONS = """CL-800001,MB-09001,PR-038,Office,2025-05-09,82500,72000
 CL-800002,MB-09001,PR-038,Office,2025-05-09,82500,72000
 CL-800003,MB-09002,PR-021,Imaging,2025-06-23,52000,49000

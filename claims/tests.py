@@ -47,6 +47,7 @@ class ImportTests(TestCase):
         self.assertEqual(response["totals"]["high"], 2)
         self.assertEqual(response["totals"]["repeat"], 1)
         self.assertEqual(response["matches"], 2)
+        self.assertEqual(self.client.get("/api/overview?rule=both").json()["matches"], 1)
         self.assertEqual(response["results"][1]["repeat_of"], "CL-000005")
 
     def test_new_batch_recalculates_previous_cohort(self):
