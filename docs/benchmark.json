@@ -1,0 +1,52 @@
+{
+  "postgres": "17.10",
+  "rows": 36000,
+  "matches": 50,
+  "sql": "SELECT claim_id, day, provider, service, allowed\nFROM bench_claims\nWHERE provider = 'PR-038' AND day >= DATE '2025-04-01' AND day < DATE '2025-07-01'\nORDER BY day DESC, claim_id LIMIT 50",
+  "index": "CREATE INDEX bench_provider_day ON bench_claims (provider, day DESC, claim_id)",
+  "baseline": {
+    "plan": [
+      "Limit",
+      "Sort",
+      "Seq Scan"
+    ],
+    "execution_ms": [
+      3.972,
+      4.086,
+      4.037,
+      3.926,
+      4.087,
+      4.39,
+      4.205,
+      4.201,
+      4.969,
+      4.45,
+      3.96
+    ],
+    "median_ms": 4.087,
+    "last_run_local_block_hits": 448,
+    "last_run_local_block_reads": 0
+  },
+  "indexed": {
+    "plan": [
+      "Limit",
+      "Index Scan"
+    ],
+    "execution_ms": [
+      0.047,
+      0.041,
+      0.034,
+      0.032,
+      0.037,
+      0.031,
+      0.032,
+      0.03,
+      0.031,
+      0.03,
+      0.11
+    ],
+    "median_ms": 0.032,
+    "last_run_local_block_hits": 51,
+    "last_run_local_block_reads": 0
+  }
+}
