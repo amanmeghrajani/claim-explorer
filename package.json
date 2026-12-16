@@ -1,0 +1,35 @@
+{
+  "name": "claim-explorer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "demo": "npm ci && npm run setup && npm run build && npm start",
+    "build": "tsc --noEmit && vite build",
+    "start": ".venv/bin/python scripts/cluster.py serve",
+    "test": ".venv/bin/python scripts/cluster.py test",
+    "check": "npm run setup && npm run build && npm test && npm run benchmark",
+    "record": "RECORD=1 playwright test",
+    "setup": "python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt",
+    "benchmark": ".venv/bin/python scripts/cluster.py benchmark"
+  },
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.1",
+    "@fontsource-variable/lora": "^5.3.1",
+    "lucide-react": "^1.93.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
+  }
+}
