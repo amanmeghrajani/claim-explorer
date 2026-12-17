@@ -332,6 +332,25 @@ h2 {
 .table > .between {
   padding: 18px 24px;
 }
+.refresh-note {
+  margin: 0 16px 16px;
+  padding: 13px 15px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  background: #edf3e6;
+  color: #285542;
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.refresh-note svg {
+  flex-shrink: 0;
+}
+.refresh-note:focus-visible {
+  outline: 2px solid var(--forest);
+  outline-offset: 2px;
+}
 h2 small {
   font:
     520 13px 'DM Sans Variable',

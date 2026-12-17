@@ -19,6 +19,8 @@ export type Overview = {
   results: Claim[]
   matches: number
   page: number
+  reset: 'import' | 'range' | null
+  batch: { revision: string; rows: number; imported_at: string } | null
   csrf: string
 }
 export type Batch = { inserted: number; errors: { line: number; reason: string }[] }
@@ -32,6 +34,13 @@ export const money = (amount: number, places = 2) =>
   })
 export const number = (n: number) => n.toLocaleString('en-US')
 export const rate = ({ count, flagged }: Counts) => (count ? (flagged * 100) / count : 0)
-export const initial = { month: '', service: '', rule: 'review', page: '1', provider: '' }
+export const initial = {
+  month: '',
+  service: '',
+  rule: 'review',
+  page: '1',
+  provider: '',
+  revision: '',
+}
 export type Scope = typeof initial
 export type Choose = (value: Partial<Scope>) => void

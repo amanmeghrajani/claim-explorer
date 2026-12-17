@@ -1,6 +1,7 @@
 import re
 from io import StringIO
 
+from django.db import connection, transaction
 from django.db.models import Count, Q, Sum
 from django.db.models.functions import ExtractMonth
 from django.http import JsonResponse
@@ -8,7 +9,7 @@ from django.middleware.csrf import get_token
 from django.views.decorators.http import require_GET, require_POST
 
 from .importer import Rejected, import_csv
-from .models import SERVICES, Claim
+from .models import SERVICES, Claim, ImportBatch
 from .synthetic import FIELDS
 
 FLAG = Q(high=True) | Q(repeat_of__isnull=False)
@@ -31,6 +32,7 @@ CL-800007,MB-09004,PR-038,Other,2025-06-08,28000,22000
 
 
 @require_GET
+@transaction.atomic
 def overview(request):
     params = request.GET
     service, provider = params.get("service", ""), params.get("provider", "")
@@ -45,6 +47,13 @@ def overview(request):
             raise ValueError
     except ValueError:
         return JsonResponse({"error": "Invalid month or page"}, status=400)
+    # READ COMMITTED can show the old chart and new totals in one response.
+    # Hold a single MVCC snapshot only for this request, never across page clicks.
+    with connection.cursor() as cursor:
+        cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+    batch = ImportBatch.objects.order_by("-pk").values("revision", "rows", "imported_at").first()
+    revision = str(batch["revision"]) if batch else "empty"
+    previous = params.get("revision")
     base = Claim.objects.all()
     if provider:
         base = base.filter(provider=provider)
@@ -70,6 +79,14 @@ def overview(request):
         allowed=Sum("allowed", default=0),
     )
     selection = cohort.filter(FILTERS[rule]).order_by("-day", "claim_id")
+    matches = selection.count()
+    reset = None
+    if previous and previous != revision:
+        reset = "import"
+    elif page > 1 and (page - 1) * 8 >= matches:
+        reset = "range"
+    if reset:
+        page = 1
     offset = (page - 1) * 8
     return JsonResponse(
         dict(
@@ -77,8 +94,10 @@ def overview(request):
             breakdown=breakdown,
             totals=totals,
             results=list(selection.values()[offset : offset + 8]),
-            matches=selection.count(),
+            matches=matches,
             page=page,
+            reset=reset,
+            batch=batch,
             csrf=get_token(request),
             services=SERVICES,
         )

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowUpRight,
@@ -8,6 +8,7 @@ import {
   RotateCcw,
   Upload,
   CalendarDays,
+  RefreshCw,
   X,
 } from 'lucide-react'
 import { Charts } from './Charts'
@@ -34,9 +35,14 @@ function App() {
     [loading, load] = useState(true)
   const [record, inspect] = useState<Claim | null>(null),
     [lab, openLab] = useState(false)
+  const notice = useRef<HTMLDivElement>(null)
   function choose(change: Partial<Scope>) {
-    set((current) => ({ ...current, page: '1', ...change }))
+    const revision = change.page ? (data?.batch?.revision ?? 'empty') : ''
+    set((current) => ({ ...current, page: '1', revision, ...change }))
   }
+  useEffect(() => {
+    if (data?.reset) notice.current?.focus()
+  }, [data])
   useEffect(() => {
     const controller = new AbortController()
     const params = new URLSearchParams({ ...scope, month: scope.month || '0' })
@@ -59,6 +65,7 @@ function App() {
     return () => controller.abort()
   }, [scope, version])
   const totals = data?.totals
+  const overlap = totals ? totals.high + totals.repeat - totals.flagged : 0
   return (
     <>
       <header>
@@ -151,13 +158,11 @@ function App() {
                   <h2>
                     Claim details <small>{number(data.matches)}</small>
                   </h2>
-                  {totals.high + totals.repeat > totals.flagged && (
+                  {overlap > 0 && (
                     <p className="hint overlap">
-                      {number(totals.high + totals.repeat - totals.flagged)}{' '}
-                      {totals.high + totals.repeat - totals.flagged === 1
-                        ? 'claim matches'
-                        : 'claims match'}{' '}
-                      both rules. Each is counted once.
+                      {overlap === 1
+                        ? '1 claim matches both rules. It is counted once.'
+                        : number(overlap) + ' claims match both rules. Each is counted once.'}
                     </p>
                   )}
                 </div>
@@ -169,12 +174,23 @@ function App() {
                   <option value="review">All flagged</option>
                   <option value="high">High amount ({number(totals.high)})</option>
                   <option value="repeat">Possible repeat ({number(totals.repeat)})</option>
-                  <option value="both">
-                    Both rules ({number(totals.high + totals.repeat - totals.flagged)})
-                  </option>
+                  <option value="both">Both rules ({number(overlap)})</option>
                   <option value="all">All claims</option>
                 </select>
               </div>
+              {data.reset && (
+                <div className="refresh-note" role="status" tabIndex={-1} ref={notice}>
+                  <RefreshCw size={17} aria-hidden="true" />
+                  <p>
+                    <strong>
+                      {data.reset === 'import'
+                        ? 'A new import changed the cohort.'
+                        : 'That page is no longer available.'}
+                    </strong>{' '}
+                    Review restarted on page 1 with your filters.
+                  </p>
+                </div>
+              )}
               <div className="row labels" aria-hidden="true">
                 <span>Claim ID</span>
                 <span>Service date</span>
@@ -184,7 +200,12 @@ function App() {
                 <span>Review reason</span>
               </div>
               {data.results.map((row) => (
-                <button className="row item" key={row.claim_id} onClick={() => inspect(row)}>
+                <button
+                  className="row item"
+                  key={row.claim_id}
+                  disabled={loading}
+                  onClick={() => inspect(row)}
+                >
                   <b>{row.claim_id}</b>
                   <span>{row.day}</span>
                   <span>{row.service}</span>
@@ -246,8 +267,9 @@ function App() {
       {lab && data && (
         <Import
           csrf={data.csrf}
+          batch={data.batch}
           close={() => openLab(false)}
-          refresh={() => reload((v) => v + 1)}
+          refresh={() => choose({})}
         />
       )}
     </>

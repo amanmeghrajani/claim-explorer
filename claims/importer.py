@@ -4,7 +4,7 @@ from datetime import date
 
 from django.db import connection, transaction
 
-from .models import SERVICES
+from .models import SERVICES, ImportBatch
 from .synthetic import FIELDS
 
 RULES = {"claim_id": r"CL-[0-9]{6}", "member": r"MB-[0-9]{5}", "provider": r"PR-[0-9]{3}"}
@@ -93,4 +93,6 @@ def import_csv(file):
             FROM cohorts, ranked
             WHERE c.service = cohorts.service AND c.claim_id = ranked.claim_id
         """)
+        # The receipt and the recalculated flags become visible at the same commit.
+        ImportBatch.objects.create(rows=len(rows))
     return len(rows)

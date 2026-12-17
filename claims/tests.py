@@ -1,7 +1,8 @@
+from concurrent.futures import ThreadPoolExecutor
 from io import StringIO
 
-from django.db import IntegrityError, transaction
-from django.test import Client, TestCase
+from django.db import IntegrityError, connection, transaction
+from django.test import Client, TransactionTestCase
 
 from .importer import Rejected, import_csv
 from .models import Claim
@@ -12,7 +13,7 @@ def csv(*rows):
     return StringIO(",".join(FIELDS) + "\n" + "\n".join(rows))
 
 
-class ImportTests(TestCase):
+class ImportTests(TransactionTestCase):
     def test_generator_is_reproducible(self):
         self.assertEqual(generate(80).getvalue(), generate(80).getvalue())
         self.assertEqual(import_csv(generate(80)), 80)
@@ -65,6 +66,37 @@ class ImportTests(TestCase):
             Claim.objects.update(allowed=99999999)
         self.assertEqual(Claim.objects.count(), 3)
 
+    def test_page_revision_changes_only_on_committed_import(self):
+        import_csv(generate(80))
+        query = {"rule": "all", "service": "Office"}
+        first = self.client.get("/api/overview", query).json()
+        self.assertEqual(first["batch"]["rows"], 80)
+        next_page = {**query, "page": 2, "revision": first["batch"]["revision"]}
+        self.assertEqual(self.client.post("/api/example/invalid").status_code, 422)
+        unchanged = self.client.get("/api/overview", next_page).json()
+        self.assertEqual(unchanged["batch"], first["batch"])
+        self.assertIsNone(unchanged["reset"])
+        self.assertEqual(unchanged["page"], 2)
+        self.assertEqual(self.client.post("/api/example/valid").status_code, 200)
+        refreshed = self.client.get("/api/overview", next_page).json()
+        self.assertEqual(refreshed["reset"], "import")
+        self.assertEqual(refreshed["page"], 1)
+        self.assertEqual(refreshed["batch"]["rows"], 3)
+        self.assertNotEqual(refreshed["batch"]["revision"], next_page["revision"])
+        self.assertEqual(refreshed["matches"], first["matches"] + 2)
+        self.assertTrue(all(row["service"] == "Office" for row in refreshed["results"]))
+        self.assertEqual(
+            refreshed["results"], self.client.get("/api/overview", query).json()["results"]
+        )
+
+    def test_missing_page_returns_first_page_including_empty_results(self):
+        import_csv(generate(5))
+        for rule in ("all", "repeat"):
+            data = self.client.get("/api/overview", {"rule": rule, "page": 99}).json()
+            self.assertEqual(data["reset"], "range")
+            self.assertEqual(data["page"], 1)
+            self.assertEqual(len(data["results"]), data["matches"])
+
     def test_csrf_and_filter_boundaries(self):
         browser = Client(enforce_csrf_checks=True)
         self.assertEqual(browser.post("/api/example/valid").status_code, 403)
@@ -93,3 +125,35 @@ class ImportTests(TestCase):
                 for row in scoped["results"]
             )
         )
+
+    def test_reader_sees_one_snapshot_when_an_import_commits_after_the_trend_query(self):
+        import_csv(generate(30))
+
+        def write():
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SET lock_timeout = '3s'")
+                return import_csv(csv("CL-900001,MB-00001,PR-001,Office,2025-12-31,50000,40000"))
+            finally:
+                connection.close()
+
+        inserted = False
+
+        def after_trend(execute, sql, params, many, context):
+            nonlocal inserted
+            result = execute(sql, params, many, context)
+            if not inserted and "EXTRACT(MONTH" in sql.upper():
+                inserted = True
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    self.assertEqual(pool.submit(write).result(timeout=10), 1)
+            return result
+
+        with connection.execute_wrapper(after_trend):
+            first = self.client.get("/api/overview?rule=all").json()
+        self.assertTrue(inserted)
+        self.assertEqual(sum(m["count"] for m in first["trend"]), 30)
+        self.assertEqual(first["totals"]["count"], 30)
+        self.assertEqual(sum(m["count"] for m in first["breakdown"]), 30)
+        self.assertEqual(first["matches"], 30)
+        self.assertNotIn("CL-900001", [row["claim_id"] for row in first["results"]])
+        self.assertEqual(self.client.get("/api/overview?rule=all").json()["matches"], 31)

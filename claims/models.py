@@ -1,7 +1,16 @@
+import uuid
+
 from django.db import models
 from django.db.models import F, Q
 
 SERVICES = ("Office", "Imaging", "Laboratory", "Therapy", "Pharmacy")
+
+
+class ImportBatch(models.Model):
+    # A new UUID also distinguishes two fresh demo databases with the same row count.
+    revision = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    rows = models.PositiveIntegerField()
+    imported_at = models.DateTimeField(auto_now_add=True)
 
 
 class Claim(models.Model):

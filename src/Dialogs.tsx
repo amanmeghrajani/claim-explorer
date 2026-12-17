@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, X, CheckCircle2, FileWarning, Files } from 'lucide-react'
-import { type Batch, type Claim, money } from './model'
+import { type Batch, type Claim, type Overview, money, number } from './model'
 function Dialog({
   title,
   close,
@@ -78,10 +78,12 @@ export function Detail({
 }
 export function Import({
   csrf,
+  batch,
   close,
   refresh,
 }: {
   csrf: string
+  batch: Overview['batch']
   close: () => void
   refresh: () => void
 }) {
@@ -112,6 +114,17 @@ export function Import({
       <p className="sub">
         Try two synthetic CSV files. Each batch is accepted or rejected in full.
       </p>
+      {batch && (
+        <p className="sub">
+          Last import · {number(batch.rows)} {batch.rows === 1 ? 'row' : 'rows'} ·{' '}
+          <time dateTime={batch.imported_at}>
+            {new Date(batch.imported_at).toLocaleString('en-US', {
+              dateStyle: 'medium',
+              timeStyle: 'short',
+            })}
+          </time>
+        </p>
+      )}
       <button className="file" disabled={working} onClick={() => load('invalid')}>
         <FileWarning />
         Check invalid sample <span>4 rows</span>
@@ -127,7 +140,8 @@ export function Import({
           <div className="explain">
             {result.inserted ? (
               <strong>
-                <CheckCircle2 size={16} /> Imported 3 claims. Review rules recalculated.
+                <CheckCircle2 size={16} /> Imported {number(result.inserted)} claims. Review rules
+                recalculated.
               </strong>
             ) : (
               <>

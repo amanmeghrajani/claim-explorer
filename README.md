@@ -38,6 +38,12 @@ flowchart LR
 
 [Rules](claims/importer.py) flag allowed cents **above three times** the full service cohort's discrete median and subsequent claim IDs with equal member, provider, date, service and allowed amount. Chart filters do not change those baselines. These are exploratory heuristics with false positives. Seeded spikes are intentional and have no clinical meaning.
 
+### A reviewer and an importer
+
+Start the demo in two tabs. In the first, select **Mar**, **Office** and **All claims**. Import the valid sample from the second tab. Click **Next page** in the first tab. It [returns to page one with the same filters](docs/cohort.png) and explains why. A rejected batch leaves pagination intact.
+
+Each overview reads one PostgreSQL `REPEATABLE READ` snapshot. A [concurrency test](claims/tests.py) commits an import after the chart query and checks that the summary and detail rows still describe the same cohort. The transaction ends with the request. Pagination sends the last successful batch's revision so the API can detect a changed result set without keeping a transaction open between clicks. Any accepted import can change service medians, even for months outside the new data.
+
 ## Reproduce the SQL comparison
 
 Run `npm run benchmark` after setup. [The command](claims/management/commands/benchmark.py) copies the cohort into one temporary table, analyzes it, warms each plan once, then records 11 `EXPLAIN (ANALYZE, BUFFERS)` runs per plan. The provider and quarter lookup must return the same 50 ordered rows.
