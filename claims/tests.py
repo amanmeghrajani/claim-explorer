@@ -1,5 +1,7 @@
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from io import StringIO
+from statistics import median_low
 
 from django.db import IntegrityError, connection, transaction
 from django.test import Client, TransactionTestCase
@@ -58,6 +60,75 @@ class ImportTests(TransactionTestCase):
             csv(*[f"CL-20000{i},MB-0000{i},PR-009,Office,2025-01-01,10000,7500" for i in range(3)])
         )
         self.assertTrue(Claim.objects.get(pk="CL-100000").high)
+
+    def test_a_stable_median_does_not_rewrite_previous_claims(self):
+        def versions():
+            with connection.cursor() as cur:
+                cur.execute("SELECT claim_id, xmin::text FROM claims_claim")
+                return dict(cur.fetchall())
+
+        import_csv(
+            csv(
+                "CL-700001,MB-00001,PR-001,Office,2025-04-03,1000,500",
+                "CL-700002,MB-00002,PR-002,Therapy,2025-04-03,2000,700",
+            )
+        )
+        before = versions()
+        import_csv(csv("CL-700003,MB-00003,PR-002,Office,2025-04-04,800,500"))
+        after = versions()
+        self.assertEqual({k: after[k] for k in before}, before)
+        impact = self.client.get("/api/overview").json()["batch"]["impact"]
+        self.assertEqual(impact["checked"], 2)
+        self.assertEqual(impact["updated"], 0)
+
+    def test_earlier_original_relinks_an_existing_pair_and_receipt_survives_rejection(self):
+        source = "MB-04787,PR-029,Office,2025-03-30,24331,17135"
+        import_csv(csv("CL-025753," + source, "CL-025754," + source))
+        response = self.client.post("/api/example/earlier")
+        self.assertEqual(response.status_code, 200)
+        impact = response.json()["impact"]
+        self.assertEqual(
+            impact,
+            {
+                "services": ["Office"],
+                "checked": 3,
+                "updated": 2,
+                "entered": 1,
+                "cleared": 0,
+                "new_flags": 0,
+            },
+        )
+        self.assertEqual(Claim.objects.filter(repeat_of="CL-000000").count(), 2)
+        self.assertEqual(self.client.post("/api/example/earlier").status_code, 422)
+        self.assertEqual(self.client.get("/api/overview").json()["batch"]["impact"], impact)
+
+    def test_median_shift_counts_claims_leaving_review_once(self):
+        def row(n, cents):
+            return f"CL-{n:06},MB-{n:05},PR-001,Office,2025-01-01,1000,{cents}"
+
+        import_csv(csv(row(1, 100), row(2, 400)))
+        self.assertTrue(Claim.objects.get(pk="CL-000002").high)
+        import_csv(csv(row(3, 500)))
+        impact = self.client.get("/api/overview").json()["batch"]["impact"]
+        self.assertEqual((impact["updated"], impact["entered"], impact["cleared"]), (2, 0, 1))
+        self.assertFalse(Claim.objects.filter(high=True).exists())
+
+    def test_incremental_results_match_an_independent_full_recalculation(self):
+        import_csv(generate(900))
+        self.assertEqual(self.client.post("/api/example/valid").status_code, 200)
+        self.assertEqual(self.client.post("/api/example/earlier").status_code, 200)
+        rows = list(Claim.objects.order_by("claim_id"))
+        self.assertEqual(len(rows), 904)
+        groups, originals = defaultdict(list), {}
+        for row in rows:
+            groups[row.service].append(row.allowed)
+        medians = {k: median_low(v) for k, v in groups.items()}
+        for row in rows:
+            identity = (row.member, row.provider, row.service, row.day, row.allowed)
+            self.assertEqual(row.median, medians[row.service])
+            self.assertEqual(row.high, row.allowed > medians[row.service] * 3)
+            self.assertEqual(row.repeat_of, originals.get(identity))
+            originals.setdefault(identity, row.claim_id)
 
     def test_reimport_cannot_overwrite(self):
         self.assertEqual(self.client.post("/api/example/valid").json()["inserted"], 3)

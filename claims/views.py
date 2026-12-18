@@ -8,9 +8,9 @@ from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.views.decorators.http import require_GET, require_POST
 
-from .importer import Rejected, import_csv
+from .importer import Rejected, import_batch
 from .models import SERVICES, Claim, ImportBatch
-from .synthetic import FIELDS
+from .synthetic import ADDITIONS, EARLIER, ERRORS, FIELDS
 
 FLAG = Q(high=True) | Q(repeat_of__isnull=False)
 FILTERS = {
@@ -20,15 +20,6 @@ FILTERS = {
     "both": Q(high=True, repeat_of__isnull=False),
     "all": Q(),
 }
-ADDITIONS = """CL-800001,MB-09001,PR-038,Office,2025-05-09,82500,72000
-CL-800002,MB-09001,PR-038,Office,2025-05-09,82500,72000
-CL-800003,MB-09002,PR-021,Imaging,2025-06-23,52000,49000
-"""
-ERRORS = """CL-800004,MB-09001,PR-038,Office,2025-04-09,10000,9000
-CL-800005,MB-09002,PR-038,Office,2025-02-31,83000,72000
-CL-800006,MB-09003,PR-038,Office,2025-06-08,18000,22000
-CL-800007,MB-09004,PR-038,Other,2025-06-08,28000,22000
-"""
 
 
 @require_GET
@@ -51,7 +42,11 @@ def overview(request):
     # Hold a single MVCC snapshot only for this request, never across page clicks.
     with connection.cursor() as cursor:
         cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-    batch = ImportBatch.objects.order_by("-pk").values("revision", "rows", "imported_at").first()
+    batch = (
+        ImportBatch.objects.order_by("-pk")
+        .values("revision", "rows", "imported_at", "impact")
+        .first()
+    )
     revision = str(batch["revision"]) if batch else "empty"
     previous = params.get("revision")
     base = Claim.objects.all()
@@ -107,10 +102,12 @@ def overview(request):
 @require_POST
 def example(request, kind):
     # Only packaged, synthetic examples are accepted over HTTP.
-    if kind not in ("valid", "invalid"):
+    samples = {"valid": ADDITIONS, "invalid": ERRORS, "earlier": EARLIER}
+    if kind not in samples:
         return JsonResponse({"error": "Unknown sample"}, status=404)
-    csv = ",".join(FIELDS) + "\n" + (ADDITIONS if kind == "valid" else ERRORS)
+    csv = ",".join(FIELDS) + "\n" + samples[kind]
     try:
-        return JsonResponse({"inserted": import_csv(StringIO(csv)), "errors": []})
+        receipt = import_batch(StringIO(csv))
+        return JsonResponse({"inserted": receipt.rows, "impact": receipt.impact, "errors": []})
     except Rejected as error:
         return JsonResponse({"inserted": 0, "errors": error.errors}, status=422)

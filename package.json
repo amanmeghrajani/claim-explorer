@@ -11,7 +11,8 @@
     "build": "tsc --noEmit && vite build",
     "start": ".venv/bin/python scripts/cluster.py serve",
     "test": ".venv/bin/python scripts/cluster.py test",
-    "check": "npm run setup && npm run build && npm test && npm run benchmark",
+    "check": "npm run setup && npm run build && npm test && npm run benchmark && npm run impact",
+    "impact": ".venv/bin/python scripts/cluster.py impact",
     "record": "RECORD=1 playwright test",
     "setup": "python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt",
     "benchmark": ".venv/bin/python scripts/cluster.py benchmark"

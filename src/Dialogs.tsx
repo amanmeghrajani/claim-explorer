@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowRight, X, CheckCircle2, FileWarning, Files } from 'lucide-react'
-import { type Batch, type Claim, type Overview, money, number } from './model'
+import { ArrowRight, X, CheckCircle2, FileWarning, Files, History } from 'lucide-react'
+import { type Batch, type Claim, type Impact, type Overview, money, number } from './model'
 function Dialog({
   title,
   close,
@@ -76,6 +76,33 @@ export function Detail({
     </Dialog>
   )
 }
+function ImpactReport({ impact, rows }: { impact: Impact; rows: number }) {
+  return (
+    <section className="impact" aria-label="Import impact">
+      <p>
+        {impact.services.join(' · ')} · {number(impact.checked)} claims checked
+      </p>
+      <h3>Earlier claims</h3>
+      <dl>
+        <div>
+          <dt>Updated</dt>
+          <dd>{number(impact.updated)}</dd>
+        </div>
+        <div>
+          <dt>Entered review</dt>
+          <dd>{number(impact.entered)}</dd>
+        </div>
+        <div>
+          <dt>Left review</dt>
+          <dd>{number(impact.cleared)}</dd>
+        </div>
+      </dl>
+      <p>
+        New claims flagged · {number(impact.new_flags)} of {number(rows)}
+      </p>
+    </section>
+  )
+}
 export function Import({
   csrf,
   batch,
@@ -90,6 +117,10 @@ export function Import({
   const [result, setResult] = useState<Batch | null>(null),
     [working, busy] = useState(false),
     [error, report] = useState(false)
+  // Keep the response tied to this upload even if a second tab commits before refresh.
+  const impact = result ? result.impact : batch?.impact
+  const rows = result?.inserted ?? batch?.rows ?? 0
+  const showReport = !working && !error && impact && (result || impact.checked > rows)
   async function load(kind: string) {
     busy(true)
     report(false)
@@ -112,9 +143,10 @@ export function Import({
   return (
     <Dialog title="Import lab" close={close}>
       <p className="sub">
-        Try two synthetic CSV files. Each batch is accepted or rejected in full.
+        Each synthetic CSV is accepted or rejected in full. The lowest matching ID becomes the
+        original.
       </p>
-      {batch && (
+      {batch && !result?.inserted && (
         <p className="sub">
           Last import · {number(batch.rows)} {batch.rows === 1 ? 'row' : 'rows'} ·{' '}
           <time dateTime={batch.imported_at}>
@@ -133,27 +165,33 @@ export function Import({
         <Files />
         Import valid sample <span>3 rows</span>
       </button>
+      <button className="file" disabled={working} onClick={() => load('earlier')}>
+        <History />
+        Import earlier match <span>1 row</span>
+      </button>
       <div role="status">
         {working && <p>Validating and recalculating…</p>}
         {error && <p>Request failed. Reopen the lab and try again.</p>}
-        {result && (
+        {showReport && (
+          <div className="explain receipt">
+            <strong>
+              <CheckCircle2 size={16} />
+              {result
+                ? `Imported ${number(rows)} ${rows === 1 ? 'claim' : 'claims'}`
+                : 'Impact of last import'}
+            </strong>
+            <ImpactReport impact={impact} rows={rows} />
+          </div>
+        )}
+        {result && !result.inserted && (
           <div className="explain">
-            {result.inserted ? (
-              <strong>
-                <CheckCircle2 size={16} /> Imported {number(result.inserted)} claims. Review rules
-                recalculated.
-              </strong>
-            ) : (
-              <>
-                <strong>Batch rejected · 0 rows added</strong>
-                {result.errors.map((e) => (
-                  <p key={e.line}>
-                    {e.line ? 'Row ' + e.line + ' · ' : ''}
-                    {e.reason}
-                  </p>
-                ))}
-              </>
-            )}
+            <strong>Batch rejected · 0 rows added</strong>
+            {result.errors.map((e) => (
+              <p key={e.line}>
+                {e.line ? 'Row ' + e.line + ' · ' : ''}
+                {e.reason}
+              </p>
+            ))}
           </div>
         )}
       </div>

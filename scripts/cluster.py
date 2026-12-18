@@ -60,6 +60,8 @@ def main():
             django("load_claims", *(sys.argv[2:] if mode == "serve" else []))
             if mode == "benchmark":
                 django("benchmark", *sys.argv[2:])
+            elif mode == "impact":
+                django("impact")
             elif mode == "serve":
                 port = os.environ.get("PORT", "4313")
                 print(f"Juniper · http://127.0.0.1:{port}", flush=True)

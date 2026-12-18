@@ -58,16 +58,22 @@ def validate(file):
 
 
 def import_csv(file):
+    return import_batch(file).rows
+
+
+def import_batch(file):
     try:
         rows = validate(file)
     except csv.Error as error:
         raise Rejected([{"line": 0, "reason": "Malformed CSV"}]) from error
     with transaction.atomic(), connection.cursor() as cursor:
-        # Serialize batches because every new cohort can change previous medians.
+        # Serialize batches because new claims can change previous medians and links.
+        ids = [r["claim_id"] for r in rows]
+        services = sorted({r["service"] for r in rows})
         cursor.execute("LOCK TABLE claims_claim IN SHARE ROW EXCLUSIVE MODE")
         cursor.execute(
             "SELECT 1 FROM claims_claim WHERE claim_id = ANY(%s) LIMIT 1",
-            [[r["claim_id"] for r in rows]],
+            [ids],
         )
         if cursor.fetchone():
             raise Rejected([{"line": 0, "reason": "Claim ID already imported"}])
@@ -76,23 +82,52 @@ def import_csv(file):
         ) as stream:
             for row in rows:
                 stream.write_row([*(row[field] for field in FIELDS), 0, False])
-        cursor.execute("""
-            WITH cohorts AS (
-                SELECT service, percentile_disc(0.5) WITHIN GROUP (ORDER BY allowed) AS mid
-                FROM claims_claim GROUP BY service
-            ), ranked AS (
-                SELECT claim_id, first_value(claim_id) OVER (
-                    PARTITION BY member,provider,service,day,allowed ORDER BY claim_id
-                ) AS original
-                FROM claims_claim
-            )
+        impact = recalculate(cursor, services, ids)
+        return ImportBatch.objects.create(rows=len(rows), impact=impact)
+
+
+def recalculate(cursor, services, ids):
+    # Both rule keys include service. Consider *all* claims in affected services,
+    # including older months, but avoid creating new row versions when nothing changed.
+    cursor.execute(
+        """
+        WITH scoped AS (
+            SELECT claim_id, member, provider, service, day, allowed, high, repeat_of
+            FROM claims_claim WHERE service = ANY(%s)
+        ), medians AS (
+            SELECT service, percentile_disc(0.5) WITHIN GROUP (ORDER BY allowed) AS mid
+            FROM scoped GROUP BY service
+        ), rules AS (
+            SELECT claim_id, mid, allowed > 3 * mid AS is_high,
+                   high OR repeat_of IS NOT NULL AS was_flagged,
+                   NULLIF(min(claim_id) OVER (
+                       PARTITION BY member, provider, service, day, allowed
+                   ), claim_id) AS original
+            FROM scoped JOIN medians USING (service)
+        ), changed AS (
             UPDATE claims_claim AS c
-            SET median = cohorts.mid,
-                high = c.allowed > 3 * cohorts.mid,
-                repeat_of = NULLIF(ranked.original, c.claim_id)
-            FROM cohorts, ranked
-            WHERE c.service = cohorts.service AND c.claim_id = ranked.claim_id
-        """)
-        # The receipt and the recalculated flags become visible at the same commit.
-        ImportBatch.objects.create(rows=len(rows))
-    return len(rows)
+            SET median = r.mid, high = r.is_high, repeat_of = r.original
+            FROM rules AS r
+            WHERE c.claim_id = r.claim_id
+              AND (c.median, c.high, c.repeat_of)
+                  IS DISTINCT FROM (r.mid, r.is_high, r.original)
+            RETURNING c.claim_id, r.was_flagged, c.high OR c.repeat_of IS NOT NULL AS flagged
+        )
+        SELECT (SELECT count(*) FROM scoped),
+               count(*) FILTER (WHERE incoming.id IS NULL),
+               count(*) FILTER (WHERE incoming.id IS NULL AND NOT was_flagged AND flagged),
+               count(*) FILTER (WHERE incoming.id IS NULL AND was_flagged AND NOT flagged),
+               count(*) FILTER (WHERE incoming.id IS NOT NULL AND flagged)
+        FROM changed LEFT JOIN unnest(%s::varchar[]) AS incoming(id) ON id = claim_id
+        """,
+        [services, ids],
+    )
+    checked, updated, entered, cleared, new_flags = cursor.fetchone()
+    return {
+        "services": services,
+        "checked": checked,
+        "updated": updated,
+        "entered": entered,
+        "cleared": cleared,
+        "new_flags": new_flags,
+    }

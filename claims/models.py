@@ -11,6 +11,8 @@ class ImportBatch(models.Model):
     revision = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     rows = models.PositiveIntegerField()
     imported_at = models.DateTimeField(auto_now_add=True)
+    # Receipts predating impact measurement have no historical counts to report.
+    impact = models.JSONField(null=True, editable=False)
 
 
 class Claim(models.Model):

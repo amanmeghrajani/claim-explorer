@@ -20,8 +20,8 @@ Open [127.0.0.1:4313](http://127.0.0.1:4313). The launcher installs pinned packa
 
 - **0:00** Select **Both rules**. Of 1,115 high amounts and 455 possible repeats, 13 match both. The overview counts 1,557 distinct claims. Open a row to see the comparison and original claim ID.
 - **0:30** Reset. Select **Mar**, then **Office** and **Possible repeat**. Inspect a claim and follow its provider to see the wider history. Use **Volume** to compare monthly denominators.
-- **1:00** Reset and open **Import lab**. The invalid file includes one good row and three errors. None are committed. Import the valid file to add three rows and recompute both rules.
-- **1:30** Explain the SQL comparison below and why a warm query time cannot predict end-to-end latency.
+- **1:00** Reset and open **Import lab**. The invalid file includes one good row and three errors. None are committed. Import the valid file. Two of the three new claims need review.
+- **1:30** Choose **Import earlier match**. Explain why [two earlier rows changed but only one entered review](docs/impact.png). Compare the SQL plans below.
 
 ## Data path
 
@@ -30,8 +30,8 @@ flowchart LR
   A[Seeded CSV or fixed examples] --> B[Django validation]
   B -->|reject entire batch| E[Row errors]
   B -->|COPY in transaction| C[(PostgreSQL)]
-  C --> D[Service medians and matching groups]
-  D -->|update flags before commit| C
+  C --> D[Rules for affected services]
+  D -->|changed rows and batch receipt| C
   C --> F[Django aggregates and pages]
   F --> G[React charts and details]
 ```
@@ -44,7 +44,20 @@ Start the demo in two tabs. In the first, select **Mar**, **Office** and **All c
 
 Each overview reads one PostgreSQL `REPEATABLE READ` snapshot. A [concurrency test](claims/tests.py) commits an import after the chart query and checks that the summary and detail rows still describe the same cohort. The transaction ends with the request. Pagination sends the last successful batch's revision so the API can detect a changed result set without keeping a transaction open between clicks. Any accepted import can change service medians, even for months outside the new data.
 
-## Reproduce the SQL comparison
+## Measure the effect of an import
+
+Both rules group by service. The importer considers every month in the affected services and writes an earlier claim only when its median, high flag or repeat link changes. A changed link can leave a claim in review.
+
+Run `npm run impact` after setup. [The comparison](claims/management/commands/impact.py) counts earlier PostgreSQL row versions using `xmin`, runs the full update on a temporary copy and checks every median, flag and link. It runs both samples in sequence, then rolls them back.
+
+| Sample | Earlier rows rewritten by full update | By scoped update | Identical results |
+| --- | ---: | ---: | ---: |
+| Three new claims | 36,000 | 0 | 36,003 |
+| Earlier match | 36,003 | 2 | 36,004 |
+
+Open **Mar → Office → Possible repeat**. After the second import, `CL-025753` and `CL-025754` both point to `CL-000000`. Only the first of the two entered review. These counts measure row versions. Query timings are measured separately below.
+
+## Reproduce the SQL lookup comparison
 
 Run `npm run benchmark` after setup. [The command](claims/management/commands/benchmark.py) copies the cohort into one temporary table, analyzes it, warms each plan once, then records 11 `EXPLAIN (ANALYZE, BUFFERS)` runs per plan. The provider and quarter lookup must return the same 50 ordered rows.
 
@@ -59,4 +72,4 @@ Run `npm run benchmark` after setup. [The command](claims/management/commands/be
 
 `npm test` checks imports, constraints, recalculation, CSRF and drill-downs on PostgreSQL. `npx playwright install chromium && npx playwright test` exercises the dashboard and axe checks. `npm run record` captures browser sessions.
 
-Each batch holds a write lock and recalculates the complete cohort. This favors reproducibility over throughput. Imports are capped at 50,000 rows per file and report up to 20 errors. The local server has no accounts or operational controls for real patient data.
+Each batch serializes writers. A moving median can still require updating an entire service. Imports are capped at 50,000 rows per file and report up to 20 errors. The local server has no accounts or operational controls for real patient data.

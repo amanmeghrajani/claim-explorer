@@ -11,6 +11,14 @@ export type Claim = {
   repeat_of: string | null
 }
 export type Counts = { count: number; flagged: number; allowed: number }
+export type Impact = {
+  services: string[]
+  checked: number
+  updated: number
+  entered: number
+  cleared: number
+  new_flags: number
+}
 export type Overview = {
   totals: Counts & { high: number; repeat: number }
   trend: Array<Counts & { month: number }>
@@ -20,10 +28,14 @@ export type Overview = {
   matches: number
   page: number
   reset: 'import' | 'range' | null
-  batch: { revision: string; rows: number; imported_at: string } | null
+  batch: { revision: string; rows: number; imported_at: string; impact: Impact | null } | null
   csrf: string
 }
-export type Batch = { inserted: number; errors: { line: number; reason: string }[] }
+export type Batch = {
+  inserted: number
+  impact?: Impact
+  errors: { line: number; reason: string }[]
+}
 export const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')
 export const money = (amount: number, places = 2) =>
   (amount / 100).toLocaleString('en-US', {
